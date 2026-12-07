@@ -3,11 +3,29 @@ import { Command } from "commander";
 import type { CliContext } from "../src/cli/context.ts";
 import { registerChannelCommand } from "../src/cli/channel-command.ts";
 
-function createContext() {
+function createContext(info?: { channel?: Record<string, unknown>; error?: string }) {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const client = {
     api: async (method: string, params: Record<string, unknown>) => {
       calls.push({ method, params });
+      if (method === "conversations.info") {
+        if (info?.error) {
+          throw new Error(info.error);
+        }
+        return {
+          channel: info?.channel ?? {
+            id: params.channel,
+            name: "general",
+            is_archived: true,
+            is_private: false,
+            is_im: false,
+            is_mpim: false,
+            topic: { value: "A topic", creator: "U123" },
+            purpose: { value: "" },
+            latest: { text: "Not metadata" },
+          },
+        };
+      }
       if (method === "users.list") {
         return {
           members: [{ id: "U123", name: "alice" }],
@@ -62,6 +80,138 @@ function createContext() {
 
   return { ctx, calls };
 }
+
+describe("channel info command", () => {
+  const originalLog = console.log;
+  const originalError = console.error;
+
+  beforeEach(() => {
+    process.exitCode = 0;
+  });
+
+  afterEach(() => {
+    process.exitCode = 0;
+    console.log = originalLog;
+    console.error = originalError;
+  });
+
+  test("looks up archived IDs directly and prints compact metadata with false flags", async () => {
+    const { ctx, calls } = createContext();
+    const getClient = mock(ctx.getClientForWorkspace);
+    ctx.getClientForWorkspace = getClient;
+    const program = new Command();
+    registerChannelCommand({ program, ctx });
+    const log = mock((..._args: unknown[]) => {});
+    console.log = log as typeof console.log;
+
+    await program.parseAsync(["channel", "info", "C01234567", "--workspace", "github.slack"], {
+      from: "user",
+    });
+
+    expect(getClient).toHaveBeenCalledWith("github.slack");
+    expect(calls).toEqual([{ method: "conversations.info", params: { channel: "C01234567" } }]);
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual({
+      id: "C01234567",
+      name: "general",
+      is_archived: true,
+      is_private: false,
+      is_im: false,
+      is_mpim: false,
+      topic: "A topic",
+    });
+    expect(process.exitCode).toBe(0);
+  });
+
+  test.each(["#general", "general"])("resolves channel name %s", async (channel) => {
+    const { ctx, calls } = createContext();
+    const guard = mock(ctx.assertWorkspaceSpecifiedForChannelNames);
+    ctx.assertWorkspaceSpecifiedForChannelNames = guard;
+    const program = new Command();
+    registerChannelCommand({ program, ctx });
+    console.log = mock(() => {}) as typeof console.log;
+
+    await program.parseAsync(["channel", "info", channel, "--workspace", "example.slack"], {
+      from: "user",
+    });
+
+    expect(guard).toHaveBeenCalledWith({
+      workspaceUrl: "example.slack",
+      channels: [channel],
+    });
+    expect(calls.map((call) => call.method)).toEqual(["search.messages", "conversations.info"]);
+    expect(calls[1]?.params.channel).toBe("C1");
+    expect(process.exitCode).toBe(0);
+  });
+
+  test("keeps the DM user when the conversation has no name", async () => {
+    const channel = {
+      id: "D01234567",
+      is_im: true,
+      is_private: true,
+      is_archived: false,
+      user: "U01234567",
+    };
+    const { ctx, calls } = createContext({ channel });
+    const program = new Command();
+    registerChannelCommand({ program, ctx });
+    const log = mock((..._args: unknown[]) => {});
+    console.log = log as typeof console.log;
+
+    await program.parseAsync(["channel", "info", channel.id], { from: "user" });
+
+    expect(calls).toHaveLength(1);
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual(channel);
+  });
+
+  test.each(["channel_not_found", "not_in_channel", "missing_scope"])(
+    "reports %s without printing successful JSON",
+    async (error) => {
+      const { ctx } = createContext({ error });
+      const program = new Command();
+      registerChannelCommand({ program, ctx });
+      const log = mock(() => {});
+      const err = mock(() => {});
+      console.log = log as typeof console.log;
+      console.error = err as typeof console.error;
+
+      await program.parseAsync(["channel", "info", "C01234567"], { from: "user" });
+
+      expect(log).not.toHaveBeenCalled();
+      expect(err).toHaveBeenCalledWith(error);
+      expect(process.exitCode).toBe(1);
+    },
+  );
+
+  test("rejects a response without a channel ID", async () => {
+    const { ctx } = createContext({ channel: {} });
+    const program = new Command();
+    registerChannelCommand({ program, ctx });
+    const err = mock(() => {});
+    console.error = err as typeof console.error;
+
+    await program.parseAsync(["channel", "info", "C01234567"], { from: "user" });
+
+    expect(err).toHaveBeenCalledWith("conversations.info returned no channel");
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("stops before lookup when the workspace guard rejects a name", async () => {
+    const { ctx, calls } = createContext();
+    ctx.assertWorkspaceSpecifiedForChannelNames = async () => {
+      throw new Error("Specify --workspace for channel names");
+    };
+    const program = new Command();
+    registerChannelCommand({ program, ctx });
+    const err = mock(() => {});
+    console.error = err as typeof console.error;
+
+    await program.parseAsync(["channel", "info", "#general"], { from: "user" });
+
+    expect(calls).toHaveLength(0);
+    expect(err).toHaveBeenCalledWith("Specify --workspace for channel names");
+    expect(process.exitCode).toBe(1);
+  });
+});
 
 describe("channel list command", () => {
   const originalLog = console.log;

@@ -21,6 +21,7 @@
 - Slack-native drafts that appear in the user's Slack client via `message draft` (list/create/update/delete), with file attachments
 - Slack canvas creation and editing from Markdown files or inline content, plus export to Markdown
 - Slack channel creation, user invites, and Slack Connect external invites
+- Single-channel/DM metadata via `channel info <channel> --workspace <selector>`, including archived channels by ID
 
 ## Optional
 

@@ -36,7 +36,7 @@ nix run github:stablyai/agent-slack
 - **Artifacts**: auto-download snippets/images/files to local paths for agents
 - **Write**: send now or schedule delivery, edit/delete messages, add reactions (bullet lists auto-render as native Slack rich text)
 - **Compose & drafts**: open a browser editor (`message compose`), or manage Slack-native drafts that show up in your Slack client (`message draft`)
-- **Channels**: list conversations, create channels, and invite users by id/handle/email
+- **Channels**: list conversations, inspect channel/DM metadata, create channels, and invite users by id/handle/email
 - **Canvas**: create, edit, and fetch Slack canvases as Markdown
 
 ## Agent skill
@@ -93,6 +93,7 @@ agent-slack
 │       └── remove <target> <emoji>
 ├── channel
 │   ├── list                        # list conversations (user-scoped or all)
+│   ├── info <channel>               # inspect channel/DM metadata, including archived IDs
 │   ├── new                         # create channel
 │   └── invite                      # invite users to channel
 ├── user
@@ -377,7 +378,7 @@ When `--blocks` is used, the positional `<text>` argument (if provided) is still
 
 `message send` returns `channel_id` plus the posted `ts` and a `permalink` (for non-attachment sends). `thread_ts` appears only when replying in a thread. Scheduled sends return `scheduled_message_id` and `post_at` instead of `ts`/`permalink`.
 
-### List, create, and invite channels
+### List, inspect, create, and invite channels
 
 ```bash
 # List conversations for current user (users.conversations)
@@ -388,6 +389,12 @@ agent-slack channel list --user "@alice" --limit 50
 
 # List all workspace conversations (conversations.list)
 agent-slack channel list --all --limit 100
+
+# Inspect a channel by ID, including archived channels
+agent-slack channel info C01234567 --workspace myteam
+
+# Inspect a channel by name
+agent-slack channel info "#general" --workspace myteam
 
 # Create a public channel
 agent-slack channel new --name "incident-war-room"
@@ -409,6 +416,8 @@ Notes:
 
 - `channel list` returns a single page plus `next_cursor`; use `--cursor` to fetch the next page.
 - `channel list --all` and `channel list --user` are mutually exclusive.
+- `channel info` calls `conversations.info` and returns a single metadata object with `id`, `name`, `is_archived`, `is_private`, `is_im`, `is_mpim`, `user` (for DMs), `topic`, `purpose`, and `num_members` when Slack supplies them. Empty fields are omitted; `false` flags are preserved.
+- Use an ID for archived channels: `channel list` excludes archived conversations, and name resolution uses the existing search/list fallback. Not-found and access errors exit nonzero.
 - `--external` maps to `conversations.inviteShared` and expects email targets.
 - External invites default to restricted mode (`external_limited=true`); add `--allow-external-user-invites` to disable that restriction.
 - External invites require Slack Connect permissions/scopes in your workspace.

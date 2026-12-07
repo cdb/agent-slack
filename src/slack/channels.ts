@@ -102,6 +102,30 @@ export async function resolveChannelId(client: SlackApiClient, input: string): P
   throw new Error(`Could not resolve channel name: #${name}`);
 }
 
+export async function getConversationInfo(
+  client: SlackApiClient,
+  input: string,
+): Promise<Record<string, unknown>> {
+  const channelId = await resolveChannelId(client, input);
+  const resp = await client.api("conversations.info", { channel: channelId });
+  const channel = isRecord(resp.channel) ? resp.channel : null;
+  if (!channel || !getString(channel.id)) {
+    throw new Error("conversations.info returned no channel");
+  }
+  return {
+    id: channel.id,
+    name: channel.name,
+    is_archived: channel.is_archived,
+    is_private: channel.is_private,
+    is_im: channel.is_im,
+    is_mpim: channel.is_mpim,
+    user: channel.user,
+    topic: isRecord(channel.topic) ? channel.topic.value : undefined,
+    purpose: isRecord(channel.purpose) ? channel.purpose.value : undefined,
+    num_members: channel.num_members,
+  };
+}
+
 /**
  * Resolve a channel/DM ID to a human-readable name via conversations.info.
  * Returns the channel name (e.g. "general") or DM user's display name,

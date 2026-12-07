@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import type { CliContext } from "./context.ts";
 import { pruneEmpty } from "../lib/compact-json.ts";
 import {
+  getConversationInfo,
   listAllConversations,
   listConversationsViaCounts,
   listUserConversations,
@@ -30,7 +31,37 @@ type ChannelListOptions = {
 export function registerChannelCommand(input: { program: Command; ctx: CliContext }): void {
   const channelCmd = input.program
     .command("channel")
-    .description("List conversations, create channels, and manage invites");
+    .description("List or inspect conversations, create channels, and manage invites");
+
+  channelCmd
+    .command("info")
+    .description("Get channel or DM metadata, including archived channels by ID")
+    .argument("<channel>", "Channel ID (C.../G.../D...) or name (#general, general)")
+    .option(
+      "--workspace <url>",
+      "Workspace selector (full URL or unique substring; required if you have multiple workspaces)",
+    )
+    .action(async (...args) => {
+      const [channel, options] = args as [string, { workspace?: string }];
+      try {
+        const workspaceUrl = input.ctx.effectiveWorkspaceUrl(options.workspace);
+        await input.ctx.assertWorkspaceSpecifiedForChannelNames({
+          workspaceUrl,
+          channels: [channel],
+        });
+        const payload = await input.ctx.withAutoRefresh({
+          workspaceUrl,
+          work: async () => {
+            const { client } = await input.ctx.getClientForWorkspace(workspaceUrl);
+            return await getConversationInfo(client, channel);
+          },
+        });
+        console.log(JSON.stringify(pruneEmpty(payload), null, 2));
+      } catch (err: unknown) {
+        console.error(input.ctx.errorMessage(err));
+        process.exitCode = 1;
+      }
+    });
 
   channelCmd
     .command("list")
